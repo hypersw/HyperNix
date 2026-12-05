@@ -6,7 +6,10 @@ nixpkgs.lib.nixosSystem {
     ({ lib, pkgs, ... }: {
       nixpkgs.hostPlatform = "x86_64-linux";
       nixpkgs.config.allowUnfreePredicate = pkg:
-        lib.getName pkg == "nvidia-x11";
+        builtins.elem (lib.getName pkg) [
+          "nvidia-x11"
+          "nvidia-kernel-modules"
+        ];
 
       system.stateVersion = "25.11";
 
