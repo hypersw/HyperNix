@@ -48,6 +48,7 @@
     ./System/BootOnceRaspberryPi
     ./System/BootStabilityProbe
     ./System/Btm
+    ./System/GpuWorkerVm
     ./System/ZfsTpmUnlock
     ./Containers/UserContainers
     ./Programs/LookingGlassClient

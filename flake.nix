@@ -188,7 +188,11 @@
       # See `Modules/default.nix` for the full discussion of why
       # we expose only the bundle rather than a per-module map.
       nixosModules = {
-        default = import ./Modules;
+        default = {
+          imports = [ ./Modules ];
+          _module.args.hypernixGpuWorkerGuest =
+            import ./Modules/System/GpuWorkerVm/guest.nix { inherit nixpkgs microvm; };
+        };
       };
 
       # ── Home-Manager Modules ──
