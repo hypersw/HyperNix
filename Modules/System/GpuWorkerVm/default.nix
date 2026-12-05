@@ -227,6 +227,8 @@ in
         Type = "exec";
         User = cfg.serviceUser;
         SupplementaryGroups = [ "kvm" ];
+        # VFIO pins guest RAM for DMA, which exceeds systemd's default memlock limit.
+        LimitMEMLOCK = "infinity";
         StateDirectory = cfg.name;
         StateDirectoryMode = "0700";
         WorkingDirectory = "/var/lib/${cfg.name}";
