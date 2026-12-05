@@ -6,14 +6,12 @@
 #     (so you can `nix run` it directly without writing an overrideAttrs)
 #
 # See ./default.nix for the full behavioural writeup and ./autograb.patch
-# for the rcw.c change. The patch targets code that is byte-stable across
-# the 1.4.30..1.4.43 series, so `base` is whatever the caller's nixpkgs
-# ships (deliberately unpinned); a future GTK4 / Remmina 2.0 rewrite
-# fails the build loudly ("hunk FAILED") instead of silently dropping the
-# behaviour.
+# for the rcw.c change. Remmina 1.4.44 rewrote keyboard capture around
+# deferred grab requests, so the default base stays on 1.4.43 until the
+# patch is ported.
 
 { pkgs
-, base ? pkgs.remmina
+, base ? import ./base-package.nix { inherit pkgs; }
 , grabByDefault ? false
 }:
 

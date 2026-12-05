@@ -104,7 +104,7 @@ let
 
   # Single source of truth for the patched derivation — same file the
   # flake's packages.<system>.Modules-Programs-RemminaAutograb output
-  # imports, so `nix run` and the installed package are identical.
+  # imports, so `nix run` and the module defaults use the same build.
   autograbPackage = import ./package.nix {
     inherit pkgs;
     base = cfg.basePackage;
@@ -120,23 +120,14 @@ in {
 
     basePackage = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.remmina;
-      defaultText = lib.literalExpression "pkgs.remmina";
+      default = import ./base-package.nix { inherit pkgs; };
+      defaultText = lib.literalExpression "import ./base-package.nix { inherit pkgs; }";
       description = ''
-        The stock Remmina derivation to patch. Defaults to
-        `pkgs.remmina` — i.e. whatever the channel ships; the version is
-        deliberately NOT pinned. The lines autograb.patch touches in
-        `src/rcw.c` (the priv-struct flag, the two grab helpers, the
-        focus-out reset, and the `shortcutkey_grab && !extrahardening`
-        branch in rcw_hostkey_func) have been byte-stable across the
-        whole 1.4.30..1.4.43 series (the diff hunks are identical between
-        1.4.41 and 1.4.43, only their line offsets move, which `patch`
-        absorbs). The toolbar-grab toggle body and the struct field go
-        back to the rcw.c rename (~1.4.0). The only thing expected to
-        move this code is the eventual GTK4 / Remmina 2.0 rewrite — at
-        which point the build fails loudly ("hunk FAILED") and the patch
-        gets refreshed. So no version pin is needed; override this only
-        to patch a non-channel Remmina build.
+        The Remmina derivation to patch. The default uses the 1.4.43
+        source with the current nixpkgs build dependencies. Remmina
+        1.4.44 changed its keyboard capture implementation and needs
+        a port of autograb.patch. Override this option with a compatible
+        Remmina derivation to use a different base.
       '';
     };
 
