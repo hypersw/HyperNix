@@ -16,6 +16,8 @@ nixpkgs.lib.nixosSystem {
       microvm = {
         hypervisor = "qemu";
         qemu.machine = "q35";
+        # Boot the headless worker without executing PCI device option ROMs.
+        qemu.extraArgs = [ "-global" "vfio-pci.rombar=0" ];
         socket = "control.sock";
         mem = cfg.memoryMiB;
         vcpu = cfg.vcpu;
