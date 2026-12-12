@@ -235,6 +235,11 @@
   # is genuinely required for the Pi to be reachable on the LAN
   # by hostname.
   hypersw.profiles.multiHomedNetworking.enable = true;
+  hypersw.system.wifiRecovery = {
+    enable = true;
+    interface = "wld0";
+    wiredInterface = "end0";
+  };
 
   # `sudo nixos-rebuild-boot-once --flake /etc/nixos#default` —
   # stages a candidate kernel via Pi 5 tryboot, power-cycle reverts.

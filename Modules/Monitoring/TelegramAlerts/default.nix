@@ -614,6 +614,13 @@ in
   options.hypersw.services.telegram-alerts = {
     enable = lib.mkEnableOption "System monitoring with Telegram alerts via netdata";
 
+    enqueueLog = lib.mkOption {
+      type = lib.types.package;
+      internal = true;
+      readOnly = true;
+      description = "Local telemetry log enqueuer for other HyperNix modules.";
+    };
+
     tokenFile = lib.mkOption {
       type = lib.types.path;
       description = "Path to file containing the Telegram bot API token";
@@ -701,6 +708,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    hypersw.services.telegram-alerts.enqueueLog = sendLog;
+
 
     # ── Build-time revision info (monitoring-internal, not for other modules) ──
     environment.etc."monitoring/build-revisions".text = builtins.toJSON {

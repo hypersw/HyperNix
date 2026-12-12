@@ -47,6 +47,7 @@
     ./System/AvahiPerInterfaceNames
     ./System/BootOnceRaspberryPi
     ./System/BootStabilityProbe
+    ./System/WifiRecovery
     ./System/Btm
     ./System/GpuWorkerVm
     ./System/ZfsTpmUnlock
