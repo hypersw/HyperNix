@@ -12,6 +12,11 @@ Their history explains some of the numbering:
   the origin. It also moves the pointer to a click's position first. The pointer
   parts of `0016` and `0020`, written for KWin's fake-input, folded into it.
 - `0009-h264-max-level-5.2.patch` — KPipeWire.
+- `0029-release-dmabuf-egl-context.patch` — KPipeWire. Releases and destroys the
+  EGL context that a DMA-BUF download makes, and frees the encoder on the thread
+  that encoded with it, where that context is current. Without it every encoded
+  stream, so every KRdp connection, left a Mesa context and three threads behind:
+  about 75 MB of commit each, 5 GB after 17 days. Upstream master still lacks it.
 
 The rest of the 6.7.5 set was dropped, because 6.8 does the same thing or better:
 

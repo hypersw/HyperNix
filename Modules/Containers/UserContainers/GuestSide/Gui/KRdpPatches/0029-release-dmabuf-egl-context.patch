@@ -1,0 +1,58 @@
+From: KRdp displayless experiment <noreply@example.invalid>
+Subject: [PATCH] Release the DMA-BUF download EGL context with its handler
+
+DmaBufHandler creates an EGL context on its first DMA-BUF download and never
+destroys it. The software encoders own one each, so every encoded stream left
+a context behind, and with Mesa that is a context plus its glthread, driver
+and u_trace threads. KRdp makes an encoded stream per connection: a server
+up for 17 days had 70 of them and 5 GB of commit, almost all of it leaked.
+
+Destroying the context in the handler's destructor is not enough on its own.
+downloadFrame() leaves it current on the encoding thread, a context still
+current on a thread is only marked for deletion, and the encoder used to be
+freed with PipeWireProduce on the owner's thread, after the encoding thread
+had already exited without releasing it. So the destructor now releases the
+context when it is current on the calling thread and then destroys it, and
+PipeWireProduce::destroy() frees the encoder on the encoding thread.
+
+The destructor also terminates the EGL display when it made that display on
+its own GBM device, before destroying the device under it. A display taken
+from Qt or from EGL_DEFAULT_DISPLAY is shared and stays initialized.
+
+--- a/src/dmabufhandler.cpp
++++ b/src/dmabufhandler.cpp
+@@ -12,7 +12,21 @@
+ struct DmaBufHandlerPrivate {
+     ~DmaBufHandlerPrivate()
+     {
++        if (egl.context != EGL_NO_CONTEXT) {
++            // downloadFrame() leaves the context current.
++            // A context that is still current on some thread is only marked for deletion, so release it first.
++            // Only the thread which used it can, so the owner must destroy this handler on that thread.
++            if (eglGetCurrentContext() == egl.context) {
++                eglMakeCurrent(egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++            }
++            eglDestroyContext(egl.display, egl.context);
++        }
+         if (gbmDevice) {
++            // The display was created on this GBM device, so it is ours, and it has to go before the device.
++            // A display from Qt or from EGL_DEFAULT_DISPLAY is shared, and is never terminated here.
++            if (egl.display != EGL_NO_DISPLAY) {
++                eglTerminate(egl.display);
++            }
+             gbm_device_destroy(gbmDevice);
+         }
+         if (drmFd >= 0) {
+--- a/src/pipewireproduce.cpp
++++ b/src/pipewireproduce.cpp
+@@ -664,6 +664,10 @@ void PipeWireProduce::destroy()
+ 
+     qCDebug(PIPEWIRERECORD_LOGGING) << "finished";
+     cleanup();
++    // Free the encoder here, on the thread that encoded with it, rather than later with this object.
++    // A software encoder keeps an EGL context current on this thread for DMA-BUF downloads,
++    // and only this thread can release it.
++    m_encoder.reset();
+     Q_EMIT finished();
+     QThread::currentThread()->quit();
+ }

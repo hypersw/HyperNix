@@ -10,6 +10,7 @@ let
   patchedKPipeWire = prev.kdePackages.kpipewire.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [
       (patch "0009-h264-max-level-5.2.patch")
+      (patch "0029-release-dmabuf-egl-context.patch")
     ];
   });
 
