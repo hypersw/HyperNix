@@ -181,7 +181,7 @@ let
     "KDE_FULL_SESSION=true"
     "KDE_APPLICATIONS_AS_SCOPE=1"
     # Lets Qt clients reconnect to a restarted compositor instead of dying with
-    # it. KWin here has Restart=on-failure, so that case is reachable.
+    # it. It works only because kwinUnderWrapper keeps the socket alive.
     "QT_WAYLAND_RECONNECT=1"
   ]
   ++ lib.optional (!immutableAppSet) "XDG_MENU_PREFIX=plasma-"
@@ -285,6 +285,29 @@ let
 
     echo "Timed out waiting for the virtual KWin socket: $socket" >&2
     exit 1
+  '';
+
+  # QT_WAYLAND_RECONNECT alone does not keep a Qt client alive across a KWin
+  # crash. The client retries once, at the moment it loses the connection,
+  # and a bare KWin takes its listening socket down with it, so that retry is
+  # refused and the client exits. The 2026-12-14 crash took Konsole, Dolphin
+  # and plasmashell down exactly that way.
+  # kwin_wayland_wrapper owns the Wayland socket and the Xwayland sockets, and
+  # it hands them to KWin as fds. When KWin crashes, the wrapper starts a new
+  # KWin on the same fds, so a reconnect queues on the live socket instead.
+  # Neither a GTK client such as Firefox nor an X11 client survives this,
+  # because GTK cannot reconnect and the X server dies with KWin.
+  #
+  # The wrapper finds kwin_wayland on PATH. The session PATH resolves to the
+  # /run/wrappers copy, which may not be this patched build, so put the
+  # patched one first.
+  # KWIN_WAYLAND_NO_XAUTHORITY keeps the X server unauthenticated, as it is
+  # under a bare KWin. Without it, the xdpyinfo probe in waitForKwinSocket
+  # would fail, and so would every X11 client which has no XAUTHORITY.
+  kwinUnderWrapper = pkgs.writeShellScript "hypersw-kwin-under-wrapper" ''
+    export PATH=${pkgs.kdePackages.kwin}/bin''${PATH:+:$PATH}
+    export KWIN_WAYLAND_NO_XAUTHORITY=1
+    exec ${pkgs.kdePackages.kwin}/bin/kwin_wayland_wrapper "$@"
   '';
 
   # Persistent-output mode creates a custom mode on Virtual-0 for every client
@@ -520,7 +543,7 @@ in {
           prepareKdeSessionConfig
           (lib.getExe pruneVirtualOutputModes)
         ];
-        ExecStart = "${pkgs.kdePackages.kwin}/bin/kwin_wayland --virtual${lib.optionalString hasXwayland " --xwayland"} --socket ${waylandDisplay}${kwinGeometryArgs}";
+        ExecStart = "${kwinUnderWrapper} --virtual${lib.optionalString hasXwayland " --xwayland"} --socket ${waylandDisplay}${kwinGeometryArgs}";
         ExecStartPost = waitForKwinSocket;
         Restart = "on-failure";
         RestartSec = 2;
