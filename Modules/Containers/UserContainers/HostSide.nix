@@ -664,6 +664,10 @@ let
     # Applies to all Managed containers emitted by this factory. This service is
     # the correctness mechanism for a shared host Nix store: host GC may run only
     # after container-native roots are mirrored into host-visible roots.
+    # nix-gc.service is not the only collector: any client of the shared daemon
+    # socket may start a GC (the daemon checks no trust for it), and so may root
+    # on the host by hand. So the mirror also runs whenever a profile directory
+    # changes (the path unit below), and a timer catches what an event missed.
     systemd.services.hypersw-managed-container-roots-sync = {
       description = "Mirror managed container GC roots into host-visible roots";
       before = [ "nix-gc.service" ];
@@ -734,11 +738,12 @@ let
           scan_link_dir "$container_root/nix/var/nix/gcroots"
           scan_link_dir "$container_root/nix/var/nix/profiles"
 
-          if [ -d "$container_root/home" ]; then
-            while IFS= read -r profile_dir; do
-              scan_link_dir "$profile_dir"
-            done < <(find "$container_root/home" -path '*/.local/state/nix/profiles' -type d -print)
-          fi
+          # User profiles sit at a fixed depth. A find over the whole home walked
+          # every working copy in it, which took minutes and widened the window
+          # between the scan and the GC that relies on it.
+          for profile_dir in "$container_root"/home/*/.local/state/nix/profiles "$container_root"/root/.local/state/nix/profiles; do
+            scan_link_dir "$profile_dir"
+          done
 
           sort -u "$roots_file" > "$roots_file.sorted"
           idx=0
@@ -757,8 +762,60 @@ let
           rm -rf "$old"
         }
 
-        ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: _: "sync_container ${lib.escapeShellArg name}") enabledDeclarations)}
+        # A profile head whose store path is gone means a GC has already run
+        # without this mirror's roots. The paths cannot come back from here, so
+        # report it to the journal at error level and keep going: failing the
+        # unit would only block the next nix-gc, not repair anything.
+        check_heads() {
+          name="$1"
+          for profile_dir in "$root_base/$name"/home/*/.local/state/nix/profiles; do
+            [ -d "$profile_dir" ] || continue
+            for head in "$profile_dir"/*; do
+              [ -L "$head" ] || continue
+              case "$(basename "$head")" in *-[0-9]*-link) continue ;; esac
+              [ -e "$head" ] || echo "<3>Managed container $name: profile head $head resolves to no existing store path" >&2
+            done
+          done
+        }
+
+        # Directory change times of all profile directories. A change while a
+        # sync runs is not delivered again by the path unit (the start job merges
+        # into the running one), so the sync repeats until nothing changed.
+        profile_dirs_stamp() {
+          stat -c '%n %.9Z' "$root_base"/*/home/*/.local/state/nix/profiles 2>/dev/null || true
+        }
+
+        shopt -s nullglob
+        for _ in 1 2 3 4 5; do
+          stamp_before=$(profile_dirs_stamp)
+          ${lib.concatStringsSep "\n  " (lib.mapAttrsToList (name: _: "sync_container ${lib.escapeShellArg name}") enabledDeclarations)}
+          [ "$(profile_dirs_stamp)" != "$stamp_before" ] || break
+        done
+        ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: _: "check_heads ${lib.escapeShellArg name}") enabledDeclarations)}
       '';
+    };
+
+    # Root a new profile generation within a second of its link appearing,
+    # whoever runs the next GC. nix creates the link under a temporary name and
+    # renames it, which a directory watch sees as a create and a move.
+    systemd.paths.hypersw-managed-container-roots-sync = {
+      description = "Watch managed container profile directories for new roots";
+      wantedBy = [ "paths.target" ];
+      pathConfig.PathChanged = lib.mapAttrsToList
+        (name: decl: "${RootDir}/${name}/home/${decl.User}/.local/state/nix/profiles")
+        enabledDeclarations;
+    };
+
+    # Safety net for an event the path unit merged away or never saw, such as
+    # a profile directory in another home of the guest or a link from a root
+    # profile.
+    systemd.timers.hypersw-managed-container-roots-sync = {
+      description = "Refresh managed container GC roots periodically";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "2min";
+        OnUnitInactiveSec = "10min";
+      };
     };
 
     systemd.services.nix-gc = {
