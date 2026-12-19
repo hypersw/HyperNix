@@ -94,6 +94,7 @@ in
     isNormalUser = true;
     openssh.authorizedKeys.keys = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF18SzA/CWkX5tw0GnJOLlNm6ScpC4y0T/bQgtGZiCRV HyperJetVmSshFront"
+      "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBDahHZNWRkfo3LoIrrm+D7TgeK38l4kchw/WLM0N/oKiBPKkaHKhVNcKi3/wxGiA2jlORGqVyDJafq1VLk/KRRU= HyperSurface7/Tpm/04/HyperJetVmSshFront"
     ];
   };
 
