@@ -297,7 +297,7 @@ in
         if ! tpm2_ptool listprimaries 2>/dev/null | grep -qE "(^|[^0-9])id: 1([^0-9]|$)"; then
           tpm2_ptool init || return 1
         fi
-        if ! tpm2_ptool listtokens --pid=1 2>/dev/null | grep -Fq "CKA_LABEL: $token_label"; then
+        if ! tpm2_ptool listtokens --pid=1 | grep -Fxq "  label: $token_label"; then
           tpm2_ptool addtoken --pid=1 --label="$token_label" \
             --sopin="$so_pin" --userpin="$user_pin" || return 1
         fi
@@ -347,6 +347,7 @@ in
 
       tpm_ok=no
       if PrepareTpmKey; then
+        export user_pin
         export SSH_ASKPASS_REQUIRE=force
         export SSH_ASKPASS=${pkgs.writeShellScript "ssh-hostkey-agent-askpass" ''
           printf '%s\n' "$user_pin"
@@ -362,7 +363,7 @@ in
         else
           echo "host key: PKCS#11 key would not load into the agent" >&2
         fi
-        unset SSH_ASKPASS SSH_ASKPASS_REQUIRE
+        unset SSH_ASKPASS SSH_ASKPASS_REQUIRE user_pin
       fi
       rm -f "$public_key.tpm"
 
