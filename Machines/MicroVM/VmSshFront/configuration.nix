@@ -236,7 +236,7 @@ in
           # start only to exit with "no hostkeys available".
           if [ -s /run/ssh-hostkey-agent/ssh_host_ecdsa_key.pub ] \
              && { [ -s /run/ssh-hostkey-agent/ssh_host_ecdsa_key ] \
-                  || SSH_AUTH_SOCK=/run/ssh-hostkey-agent/agent.sock /bin/ssh-add -l >/dev/null 2>&1; }; then
+                  || SSH_AUTH_SOCK=/run/ssh-hostkey-agent/agent.sock ${pkgs.openssh}/bin/ssh-add -l >/dev/null 2>&1; }; then
             exit 0
           fi
           sleep 0.1
