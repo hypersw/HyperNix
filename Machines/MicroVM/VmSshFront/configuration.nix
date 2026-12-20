@@ -332,7 +332,8 @@ in
       # the & loses the race, reports "Error connecting to agent", and leaves
       # the agent empty — with sshd then advertising a key nothing can sign
       # for. Waiting is the whole fix.
-      ssh-agent -D -a "$socket" &
+      # The default provider allowlist does not include the Nix store.
+      ssh-agent -D -a "$socket" -P "$(realpath "$provider")" &
       agent_pid=$!
       trap 'kill "$agent_pid" 2>/dev/null || true; wait "$agent_pid" 2>/dev/null || true' EXIT INT TERM
       export SSH_AUTH_SOCK="$socket"
@@ -342,7 +343,7 @@ in
         sleep 0.1
       done
 
-      AgentHoldsKey() { ssh-add -l >/dev/null 2>&1; }
+      AgentCanSign() { ssh-add -T "$public_key.tpm"; }
 
       tpm_ok=no
       if PrepareTpmKey; then
@@ -350,7 +351,7 @@ in
         export SSH_ASKPASS=${pkgs.writeShellScript "ssh-hostkey-agent-askpass" ''
           printf '%s\n' "$user_pin"
         ''}
-        if ssh-add -s "$provider" </dev/null && AgentHoldsKey; then
+        if ssh-add -s "$provider" </dev/null && AgentCanSign; then
           # Only now is the TPM key real: remove any private key a previous
           # fallback left behind, or sshd would read that instead of asking
           # the agent, and quietly keep serving the throwaway identity.
