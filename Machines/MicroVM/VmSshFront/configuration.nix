@@ -183,6 +183,10 @@ in
     ignoreIP = [];
   };
 
+  # QEMU's microvm machine exposes tpm-tis but omits the TPM2 ACPI table.
+  # Probe the TIS window directly so the guest can create /dev/tpmrm0.
+  boot.kernelParams = [ "tpm_tis.force=1" ];
+
   security.tpm2 = {
     enable = true;
     pkcs11 = {
