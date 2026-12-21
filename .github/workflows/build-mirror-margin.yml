@@ -2,6 +2,8 @@ name: Build Mirror Margin portable ZIP
 
 on:
   push:
+    tags:
+      - "mirror-margin-v*"
     paths:
       - "Modules/Programs/MirrorMargin/**"
       - "flake.lock"
@@ -15,6 +17,8 @@ jobs:
   build-portable-zip:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v5
 
@@ -34,3 +38,24 @@ jobs:
           path: mirror-margin-portable.zip
           retention-days: 30
           compression-level: 0
+
+  publish-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mirror-margin-v')
+    needs: build-portable-zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish portable ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          VERSION=${RELEASE_TAG#mirror-margin-v}
+          gh run download "$GITHUB_RUN_ID" --name mirror-margin-portable
+          gh release create "$RELEASE_TAG" mirror-margin-portable.zip \
+            --verify-tag --title "MirrorMargin $VERSION" --latest=false \
+            --notes "Portable MirrorMargin build. Extract the ZIP and use the included README to launch it."
