@@ -1,8 +1,10 @@
-import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
+import { EditorState, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import DOMPurify from "dompurify";
 import { unzipSync } from "fflate";
 import { marked } from "marked";
+import { createLookupHighlighter, lookupHighlightsChanged, lookupKey, normalizeText } from "./lookup-highlights.js";
+import { loadLookupBody, loadLookupCounts, loadReadingSession, saveLookup, saveReadingSession } from "./storage.js";
 
 const $ = (selector) => document.querySelector(selector);
 const paneIds = ["left", "right"];
@@ -11,8 +13,8 @@ const minimumReaderFontSize = 16;
 const maximumReaderFontSize = 26;
 let readerFontSize = 20;
 const panes = Object.fromEntries(paneIds.map((id) => [id, {
-  id, view: null, model: null, source: null, anchor: 0, anchorDy: 0, measureRequest: 0, syncTimer: null, intermediateTimer: null, resizeObserver: null,
-  decorations: new Compartment(), selectionTimer: null,
+  id, view: null, model: null, anchor: 0, anchorDy: 0, measureRequest: 0, syncTimer: null, intermediateTimer: null, resizeObserver: null,
+  selectionTimer: null,
   suppressScrollUntil: 0, suppressionReason: null, lastScroll: null, recoveryPending: false, mouseProbe: null,
 }]));
 let automaticPoints = [];
@@ -76,90 +78,40 @@ function downloadTrace() {
   setTimeout(() => URL.revokeObjectURL(link.href), 0);
 }
 
-const databaseName = "mirror-margin";
-const databaseStore = "session";
-const lookupStore = "lookups";
-const lookupEventStore = "lookup-events";
-const lookups = new Map();
+const lookupHighlighter = createLookupHighlighter();
+const lookupCounts = new Map();
 const bridgeToken = new URLSearchParams(window.location.search).get("bridge");
 let activeSelection = null;
 let activeLookup = null;
 let activeLookupPane = null;
 let lookupDrag = null;
+let lookupRequest = 0;
 
-function openDatabase() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 2);
-    request.onupgradeneeded = () => {
-      const database = request.result;
-      if (!database.objectStoreNames.contains(databaseStore)) database.createObjectStore(databaseStore);
-      if (!database.objectStoreNames.contains(lookupStore)) database.createObjectStore(lookupStore, { keyPath: "key" });
-      if (!database.objectStoreNames.contains(lookupEventStore)) database.createObjectStore(lookupEventStore, { keyPath: "id" });
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+function refreshLookupDecorations() {
+  for (const id of paneIds) {
+    panes[id].view?.dispatch({ effects: lookupHighlightsChanged.of(null) });
+  }
 }
 
-function requestResult(request) {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function loadLookups() {
-  const database = await openDatabase();
-  const records = await requestResult(database.transaction(lookupStore).objectStore(lookupStore).getAll());
-  for (const record of records) lookups.set(record.key, record);
+async function restoreLookupCounts() {
+  for (const { key, count } of await loadLookupCounts()) {
+    lookupCounts.set(key, count);
+    lookupHighlighter.set(key, count);
+  }
   refreshLookupDecorations();
 }
 
-async function storeLookup(record) {
-  const database = await openDatabase();
-  const transaction = database.transaction([lookupStore, lookupEventStore], "readwrite");
-  transaction.objectStore(lookupStore).put(record);
-  transaction.objectStore(lookupEventStore).put({
-    id: crypto.randomUUID(), key: record.key, occurredAt: record.lastViewedAt, answer: record.answer,
-  });
-  await new Promise((resolve, reject) => {
-    transaction.oncomplete = resolve;
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-
-async function loadSession() {
-  const database = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const request = database.transaction(databaseStore).objectStore(databaseStore).get("current");
-    request.onsuccess = () => resolve(request.result ?? null);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function saveSession() {
-  const books = Object.fromEntries(paneIds
-    .filter((id) => panes[id].source)
-    .map((id) => [id, panes[id].source]));
-  const database = await openDatabase();
-  await new Promise((resolve, reject) => {
-    const transaction = database.transaction(databaseStore, "readwrite");
-    transaction.objectStore(databaseStore).put({
-      books,
-      anchors: Object.fromEntries(paneIds.map((id) => [id, { position: panes[id].anchor, dy: panes[id].anchorDy }])),
-      manualPoints,
-      readerFontSize,
-    }, "current");
-    transaction.oncomplete = resolve;
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
+function readingState() {
+  return {
+    anchors: Object.fromEntries(paneIds.map((id) => [id, { position: panes[id].anchor, dy: panes[id].anchorDy }])),
+    manualPoints: manualPoints.slice(),
+    readerFontSize,
+  };
 }
 
 function scheduleSave() {
   clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => saveSession().catch((error) => console.warn("Could not save local reading state", error)), 300);
+  persistTimer = setTimeout(() => saveReadingSession(readingState()).catch((error) => console.warn("Could not save local reading state", error)), 300);
 }
 
 function applyReaderFontSize(value, { persist = true } = {}) {
@@ -201,10 +153,6 @@ const theme = EditorView.theme({
   ".mm-link": { color: "#775b29", textDecoration: "underline", textDecorationColor: "#b8a884" },
   ".cm-selectionBackground, ::selection": { backgroundColor: "#d9c99d !important" },
 });
-
-function normalizeText(value) {
-  return value.replace(/\s+/g, " ").trim();
-}
 
 function nameOf(element) {
   return element.localName?.toLowerCase() ?? "";
@@ -463,53 +411,6 @@ function decorationSet(model) {
   return builder.finish();
 }
 
-function lookupKey(text) {
-  return normalizeText(text).toLocaleLowerCase();
-}
-
-function isWord(text) {
-  return /^\p{L}[\p{L}\p{M}'’-]*$/u.test(text);
-}
-
-function escapedPattern(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-}
-
-function lookupDecorations(model) {
-  const decorations = [];
-  for (const record of lookups.values()) {
-    if (!record.normalized) continue;
-    const count = Math.min(record.count, 5);
-    const className = `${isWord(record.normalized) ? "mm-looked-up-word" : "mm-looked-up-phrase"} mm-lookup-count-${count}`;
-    const decoration = Decoration.mark({
-      class: className,
-      attributes: { title: `Looked up ${record.count} ${record.count === 1 ? "time" : "times"}`, style: `--mm-lookup-count:${count}` },
-    });
-    const pattern = isWord(record.normalized)
-      ? new RegExp(`\\p{L}[\\p{L}\\p{M}'’-]*`, "gu")
-      : new RegExp(escapedPattern(record.normalized), "giu");
-    for (const match of model.text.matchAll(pattern)) {
-      if (lookupKey(match[0]) === record.key) decorations.push({ from: match.index, to: match.index + match[0].length, decoration });
-    }
-  }
-  return decorations;
-}
-
-function combinedDecorationSet(model) {
-  const builder = new RangeSetBuilder();
-  const decorations = [...model.decorations, ...lookupDecorations(model)]
-    .sort((a, b) => a.from - b.from || a.to - b.to);
-  for (const item of decorations) builder.add(item.from, item.to, item.decoration);
-  return builder.finish();
-}
-
-function refreshLookupDecorations() {
-  for (const id of paneIds) {
-    const pane = panes[id];
-    if (pane.view && pane.model) pane.view.dispatch({ effects: pane.decorations.reconfigure(EditorView.decorations.of(combinedDecorationSet(pane.model))) });
-  }
-}
-
 function selectedRange(id) {
   const view = panes[id].view;
   if (!view) return null;
@@ -591,10 +492,14 @@ function showLookupCard(id, record) {
   $("#lookup-text").textContent = record.text;
   $("#lookup-answer").innerHTML = renderExplanation(record.answer);
   $("#retry-lookup").disabled = record.answerKind === "pending";
+  updateLookupCount(record);
+  card.hidden = false;
+}
+
+function updateLookupCount(record) {
   $("#lookup-count").textContent = record.answerKind === "error"
     ? `Last request failed · retry will replace this saved result`
     : `Looked up ${record.count} ${record.count === 1 ? "time" : "times"} · stored on this device`;
-  card.hidden = false;
 }
 
 function closeLookupCard() {
@@ -621,65 +526,67 @@ async function requestExplanation(id, range, trigger, force = false) {
   const text = normalizeText(range.text);
   if (!text) return;
   hideSelectionAction();
+  const request = ++lookupRequest;
   const key = lookupKey(text);
   const now = new Date().toISOString();
-  const existing = lookups.get(key);
   const record = {
-    key,
-    normalized: key,
-    text: existing?.text ?? text,
-    answer: existing?.answer ?? "Asking Codex…",
-    answerKind: existing?.answerKind ?? "pending",
-    language: existing?.language ?? panes[id].model?.language ?? "",
-    displaySource: existing && !force ? "cache" : "live",
-    count: (existing?.count ?? 0) + 1,
-    firstViewedAt: existing?.firstViewedAt ?? now,
-    lastViewedAt: now,
+    key, text, answer: "Asking Codex…", answerKind: "pending",
+    language: panes[id].model?.language ?? "", displaySource: "live",
+    count: (lookupCounts.get(key) ?? 0) + 1,
+    firstViewedAt: now, lastViewedAt: now,
   };
-  trace("lookup-requested", { pane: id, trigger, key, count: record.count, length: text.length });
-  if (existing?.answerKind === "codex" && !force) {
-    lookups.set(key, record);
-    refreshLookupDecorations();
-    showLookupCard(id, record);
-    try {
-      await storeLookup(record);
-    } catch (error) {
-      trace("lookup-store-failed", { message: error.message, key });
-    }
-    return;
-  }
-  if (force) {
-    record.answer = "Asking Codex…";
-    record.answerKind = "pending";
-    record.displaySource = "live";
-  }
-  showLookupCard(id, record);
+
+  let existing;
   try {
-    record.answer = await codexExplain(text, record.language);
-    record.answerKind = "codex";
-    record.displaySource = "live";
-    lookups.set(key, record);
-    refreshLookupDecorations();
-    showLookupCard(id, record);
-    await storeLookup(record);
+    existing = await loadLookupBody(key);
   } catch (error) {
-    trace("lookup-request-failed", { message: error.message, key });
     record.answer = error.message;
     record.answerKind = "error";
-    record.displaySource = "live";
-    lookups.set(key, record);
-    refreshLookupDecorations();
-    showLookupCard(id, record);
+    if (request === lookupRequest) showLookupCard(id, record);
+    console.warn("Could not read the saved explanation", error);
+    return;
+  }
+
+  record.text = existing?.text ?? text;
+  record.firstViewedAt = existing?.firstViewedAt ?? now;
+  record.language = existing?.language ?? record.language;
+  record.count = (lookupCounts.get(key) ?? 0) + 1;
+  trace("lookup-requested", { pane: id, trigger, key, count: record.count, length: text.length });
+
+  const cacheHit = existing?.answerKind === "codex" && !force;
+  if (cacheHit) {
+    record.answer = existing.answer;
+    record.answerKind = "codex";
+    record.displaySource = "cache";
+  } else {
+    if (request === lookupRequest) showLookupCard(id, record);
     try {
-      await storeLookup(record);
-    } catch (storeError) {
-      trace("lookup-store-failed", { message: storeError.message, key });
+      record.answer = await codexExplain(text, record.language);
+      record.answerKind = "codex";
+    } catch (error) {
+      trace("lookup-request-failed", { message: error.message, key });
+      record.answer = error.message;
+      record.answerKind = "error";
     }
-    console.warn("Could not request or save explanation", error);
+  }
+
+  if (request === lookupRequest) showLookupCard(id, record);
+  try {
+    // Let startup's metadata snapshot land before applying a newer count.
+    await lookupCountsReady;
+    record.count = await saveLookup(record, { replaceBody: !cacheHit });
+    lookupCounts.set(key, record.count);
+    lookupHighlighter.set(key, record.count);
+    refreshLookupDecorations();
+    if (activeLookup === record) updateLookupCount(record);
+  } catch (error) {
+    trace("lookup-store-failed", { message: error.message, key });
+    console.warn("Could not save the explanation", error);
+    if (activeLookup === record) $("#lookup-count").textContent = "Could not save this lookup on this device.";
   }
 }
 
-function makeView(id, model, source) {
+function makeView(id, model) {
   const pane = panes[id];
   trace("view-replaced", { pane: id, previous: paneSnapshot(id), nextDocumentLength: model.text.length });
   pane.view?.destroy();
@@ -687,7 +594,6 @@ function makeView(id, model, source) {
   const host = $(`#${id}-reader`);
   host.replaceChildren();
   pane.model = model;
-  pane.source = source;
   pane.anchor = 0;
   pane.anchorDy = 0;
   const state = EditorState.create({
@@ -696,7 +602,8 @@ function makeView(id, model, source) {
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
       EditorView.lineWrapping,
-      pane.decorations.of(EditorView.decorations.of(combinedDecorationSet(model))),
+      EditorView.decorations.of(decorationSet(model)),
+      lookupHighlighter.extension,
       EditorView.updateListener.of((update) => {
         if (update.selectionSet) scheduleSelectionAction(id);
       }),
@@ -1197,22 +1104,20 @@ function updateAlignmentStatus() {
   if (ready && status) status.textContent = `${automaticPoints.length} automatic points · ${manualPoints.length} manual points`;
 }
 
-function openBookSource(id, source, name) {
-  const record = typeof source === "string"
-    ? { name, bytes: new TextEncoder().encode(source) }
-    : { name: source.name, bytes: source.bytes instanceof Uint8Array ? source.bytes : new Uint8Array(source.bytes) };
-  trace("book-open-started", { pane: id, name: record.name, sourceLength: record.bytes.byteLength });
-  const title = record.name.replace(/\.(fb2|epub)(\.zip)?$/i, "");
-  const model = parseBookBytes(record.bytes, title);
-  makeView(id, model, record);
+function openBookSource(id, bytes, name) {
+  trace("book-open-started", { pane: id, name, sourceLength: bytes.byteLength });
+  const title = name.replace(/\.(fb2|epub)(\.zip)?$/i, "");
+  const model = parseBookBytes(bytes, title);
+  makeView(id, model);
   traceBoth("book-opened", { pane: id, name, documentLength: model.text.length, chapterCount: model.chapters.length });
 }
 
 async function openBook(id, file) {
   try {
-    openBookSource(id, { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }, file.name);
+    await readingSessionReady;
+    openBookSource(id, new Uint8Array(await file.arrayBuffer()), file.name);
     if (panes.left.model && panes.right.model) rebuildAutomaticPoints();
-    scheduleSave();
+    await saveReadingSession(readingState(), { pane: id, book: { name: file.name, blob: file } });
   } catch (error) {
     window.alert(error.message);
   }
@@ -1221,7 +1126,7 @@ async function openBook(id, file) {
 async function restoreSession() {
   try {
     trace("session-restore-started");
-    const session = await loadSession();
+    const session = await loadReadingSession();
     if (!session?.books) {
       trace("session-restore-empty");
       return;
@@ -1229,8 +1134,7 @@ async function restoreSession() {
     if (Number.isFinite(session.readerFontSize)) applyReaderFontSize(session.readerFontSize, { persist: false });
     for (const id of paneIds) {
       const book = session.books[id];
-      if (book?.bytes && book?.name) openBookSource(id, book, book.name);
-      else if (book?.source && book?.name) openBookSource(id, book.source, book.name);
+      if (book) openBookSource(id, new Uint8Array(await book.blob.arrayBuffer()), book.name);
     }
     if (panes.left.model && panes.right.model) rebuildAutomaticPoints();
     manualPoints = Array.isArray(session.manualPoints)
@@ -1258,6 +1162,7 @@ async function restoreSession() {
   } catch (error) {
     trace("session-restore-failed", { message: error.message });
     console.warn("Could not restore local reading state", error);
+    window.alert("Could not restore MirrorMargin’s local reading state: " + error.message);
   }
 }
 
@@ -1335,8 +1240,11 @@ for (const id of paneIds) {
   host.textContent = id === "left" ? "Open the sample-language FB2." : "Open the reference-language FB2.";
 }
 
-restoreSession();
-loadLookups().catch((error) => {
+window.addEventListener("mirror-margin-storage-blocked", () => {
+  window.alert("Close older MirrorMargin tabs to finish upgrading local storage.");
+});
+const readingSessionReady = restoreSession();
+const lookupCountsReady = restoreLookupCounts().catch((error) => {
   trace("lookup-load-failed", { message: error.message });
   console.warn("Could not load lookup history", error);
 });

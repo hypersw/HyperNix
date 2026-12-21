@@ -71,6 +71,18 @@ startup and exit details, but not selected book text or the local bridge token.
   words receive a subtle dotted underline; multi-word selections use a fading
   edge highlight.
 
+The reader stores original book files separately from reading position,
+alignment, and font size. It loads only lookup keys and counts at startup
+and reads a saved explanation when requested. Lookup marks are calculated
+for the visible parts of each pane.
+
+On first launch, database version 3 migrates existing books, reading state,
+lookup answers, and counts in a single IndexedDB transaction. It keeps
+lookup events intact. Use the same browser profile and URL origin to pick up
+the existing data. If a previous Mirror Margin tab blocks the upgrade, close
+that tab. Once migrated, use a version of Mirror Margin that supports database
+version 3.
+
 No book text is sent until the user explicitly selects/queries it. The bridge
 uses the user's local Codex login from `~/.codex`; no credentials enter the
 flake, site, or browser storage.
