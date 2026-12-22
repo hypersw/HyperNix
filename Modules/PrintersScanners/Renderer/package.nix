@@ -1,6 +1,7 @@
 { pkgs }:
 
 let
+  dotnet = import ../dotnet.nix { inherit pkgs; };
   # Generate C# source with full nix-store paths to every external
   # tool the renderer drives. Baked into the assembly at build time —
   # same GC-rooted pattern the print/scan daemon uses for scanimage
@@ -78,8 +79,8 @@ pkgs.buildDotnetModule {
   version = "0.1.0";
   src = ./src;
   projectFile = "PrintScan.Renderer.csproj";
-  dotnet-sdk = pkgs.dotnet-sdk_10;
-  dotnet-runtime = pkgs.dotnet-aspnetcore_10;
+  dotnet-sdk = dotnet.sdk;
+  dotnet-runtime = dotnet.aspnetcore;
   nugetDeps = ./deps.json;
 
   postPatch = ''

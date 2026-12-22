@@ -1,6 +1,7 @@
 { pkgs, sharedPackage }:
 
 let
+  dotnet = import ../dotnet.nix { inherit pkgs; };
   # Generate C# source with full nix store paths to native tools.
   # Baked into the DLL at build time — ensures GC roots, no PATH reliance.
   toolPathsCs = pkgs.writeText "ToolPaths.g.cs" ''
@@ -24,8 +25,8 @@ pkgs.buildDotnetModule {
   version = "0.1.0";
   src = ./src;
   projectFile = "PrintScan.Daemon.csproj";
-  dotnet-sdk = pkgs.dotnet-sdk_10;
-  dotnet-runtime = pkgs.dotnet-aspnetcore_10;
+  dotnet-sdk = dotnet.sdk;
+  dotnet-runtime = dotnet.aspnetcore;
   nugetDeps = ./deps.json;
 
   postPatch = ''

@@ -1,6 +1,7 @@
 { pkgs, sharedPackage }:
 
 let
+  dotnet = import ../dotnet.nix { inherit pkgs; };
   # Generate C# source with the full nix store path to the overlay font.
   # Baked into the DLL at build time — ensures GC roots, no fontconfig
   # lookup at runtime, no PATH reliance.
@@ -27,8 +28,8 @@ pkgs.buildDotnetModule {
   version = "0.1.0";
   src = ./src;
   projectFile = "PrintScan.TelegramBot.csproj";
-  dotnet-sdk = pkgs.dotnet-sdk_10;
-  dotnet-runtime = pkgs.dotnet-runtime_10;
+  dotnet-sdk = dotnet.sdk;
+  dotnet-runtime = dotnet.runtime;
   nugetDeps = ./deps.json;
 
   # Inject shared DLL path — csproj reads $(PRINTSCAN_SHARED_DLL).
