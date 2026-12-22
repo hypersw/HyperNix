@@ -161,6 +161,9 @@ let
 
   needsAny = predicate: lib.any predicate (lib.attrValues enabledDeclarations);
 
+  needsSoftwareRenderDevice = decl:
+    lib.elem decl.Gui.Mode [ "RdpKdeIsolated" "RdpKdeWithDevices" ] && !decl.Gui.Gpu;
+
   validateEnum = optionName: allowed: value: {
     assertion = lib.elem value allowed;
     message = "${optionName} must be one of: ${lib.concatStringsSep ", " allowed}.";
@@ -300,8 +303,7 @@ let
       # state - a udmabuf only wraps memory the guest already owns - but it is
       # kernel surface the guest did not have before, the one device crossing an
       # Isolated KDE guest gets.
-      needsSoftwareRenderDevice =
-        lib.elem decl.Gui.Mode [ "RdpKdeIsolated" "RdpKdeWithDevices" ] && !decl.Gui.Gpu;
+      hasSoftwareRenderDevice = needsSoftwareRenderDevice decl;
       hostWaylandSocket = "${hostGraphicalUser.RuntimeDir}/${hostGraphicalUser.WaylandDisplay}";
       copyboxHostPath =
         if decl.Copybox.HostSubdir == null
@@ -396,7 +398,7 @@ let
               };
             } //
             lib.optionalAttrs decl.Gui.Gpu hostGpu.BindMounts //
-            lib.optionalAttrs needsSoftwareRenderDevice {
+            lib.optionalAttrs hasSoftwareRenderDevice {
               "/dev/udmabuf" = {
                 hostPath = "/dev/udmabuf";
                 isReadOnly = false;
@@ -442,7 +444,7 @@ let
 
           allowedDevices =
             lib.optionals decl.Gui.Gpu hostGpu.AllowedDevices ++
-            lib.optionals needsSoftwareRenderDevice [
+            lib.optionals hasSoftwareRenderDevice [
               { modifier = "rw"; node = "/dev/udmabuf"; }
             ] ++
             lib.optionals decl.Tpm.Enable [
@@ -459,6 +461,13 @@ let
       # Applies to this container's host systemd unit only.
       (lib.mkIf (serviceConfig != {}) {
         systemd.services.${unitName name}.serviceConfig = serviceConfig;
+      })
+
+      (lib.mkIf hasSoftwareRenderDevice {
+        systemd.services.${unitName name} = {
+          requires = [ "dev-udmabuf.device" ];
+          after = [ "dev-udmabuf.device" ];
+        };
       })
 
       # Applies to this container's host lifecycle only. systemd-machined tracks
@@ -831,6 +840,14 @@ lib.mkMerge [
   }
 
   (lib.mkIf Enable (lib.mkMerge (lib.mapAttrsToList mkContainer enabledDeclarations)))
+
+  (lib.mkIf (needsAny needsSoftwareRenderDevice) {
+    boot.kernelModules = [ "udmabuf" ];
+    # Publish the device unit after udev sets the permissions KWin needs.
+    services.udev.extraRules = ''
+      SUBSYSTEM=="misc", KERNEL=="udmabuf", GROUP="kvm", MODE="0660", TAG+="systemd"
+    '';
+  })
 
   rootsSyncService
 ]

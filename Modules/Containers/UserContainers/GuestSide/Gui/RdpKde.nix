@@ -542,7 +542,12 @@ in {
         ExecStartPre = [
           prepareKdeSessionConfig
           (lib.getExe pruneVirtualOutputModes)
-        ];
+        ] ++ lib.optional (!cfg.Gui.Gpu) (pkgs.writeShellScript "check-kwin-software-render-device" ''
+          if [ ! -c /dev/udmabuf ] || ! (exec 3<>/dev/udmabuf); then
+            echo "KWin software rendering requires writable /dev/udmabuf. Apply the HyperNix container host configuration and restart the container." >&2
+            exit 1
+          fi
+        '');
         ExecStart = "${kwinUnderWrapper} --virtual${lib.optionalString hasXwayland " --xwayland"} --socket ${waylandDisplay}${kwinGeometryArgs}";
         ExecStartPost = waitForKwinSocket;
         Restart = "on-failure";
