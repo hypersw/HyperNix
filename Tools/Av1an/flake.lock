@@ -1,0 +1,45 @@
+{
+  "nodes": {
+    "av1an-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1792969458,
+        "narHash": "sha256-eNkQdeBksjoJEkNwWEd8LtBSxvdinEhJgK1AaO4BntE=",
+        "owner": "rust-av",
+        "repo": "Av1an",
+        "rev": "641ce62d70e34f438f3ee91ec50de77784a10705",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rust-av",
+        "ref": "v0.6.0",
+        "repo": "Av1an",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1794537146,
+        "narHash": "sha256-Wpz/7x/YWnDIBu7yj6ixe8j6fIMsidd9Y+o1PqPF3iM=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "d5cc6833999746cffdfe0598f7bc801a57b887a9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "av1an-src": "av1an-src",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
