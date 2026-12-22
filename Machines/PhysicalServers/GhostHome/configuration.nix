@@ -29,6 +29,7 @@
     # `Modules/default.nix` for the rationale on this shape.
     ../../../Modules
     ./mqtt-lan.nix
+    ./zigbee-rollout.nix
   ];
 
   networking.hostName = "GhostHome";
@@ -46,8 +47,35 @@
           passwordFile = config.sops.secrets.GhostHomeMqttSmokePassword.path;
           acl = [ "readwrite smoke/#" ];
         };
+        users.zigbee2mqtt = {
+          passwordFile = "/var/lib/ghosthome-zigbee/mqtt-password";
+          acl = [ "readwrite zigbee2mqtt/#" ];
+        };
       }
     ];
+  };
+
+  services.zigbee2mqtt = {
+    enable = true;
+    settings = {
+      serial = {
+        adapter = "zstack";
+        port = "tcp://tubeszb-cc2652p7-poe-2023.local:6638";
+      };
+      mqtt = {
+        server = "mqtt://127.0.0.1:1883";
+        user = "zigbee2mqtt";
+        password = "!secret.yaml mqtt_password";
+      };
+      advanced = {
+        channel = 20;
+        pan_id = 52349;
+        ext_pan_id = [ 54 148 225 73 166 4 120 213 ];
+        network_key = "!secret.yaml network_key";
+      };
+      frontend.enabled = false;
+      homeassistant.enabled = false;
+    };
   };
 
   # Filesystems — RPi5 SD-card layout (same NIXOS_SD / FIRMWARE
