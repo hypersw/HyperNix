@@ -28,6 +28,7 @@
     # below (`hypersw.profiles.X.enable = true`, etc.). See
     # `Modules/default.nix` for the rationale on this shape.
     ../../../Modules
+    ./mqtt-lan.nix
   ];
 
   networking.hostName = "GhostHome";
