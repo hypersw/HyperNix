@@ -33,6 +33,22 @@
   networking.hostName = "GhostHome";
   system.stateVersion = "25.05";
 
+  services.mosquitto = {
+    enable = true;
+    persistence = true;
+    listeners = [
+      {
+        address = "127.0.0.1";
+        port = 1883;
+        settings.allow_anonymous = false;
+        users.ghosthome-smoke = {
+          passwordFile = config.sops.secrets.GhostHomeMqttSmokePassword.path;
+          acl = [ "readwrite smoke/#" ];
+        };
+      }
+    ];
+  };
+
   # Filesystems — RPi5 SD-card layout (same NIXOS_SD / FIRMWARE
   # labels the sd-image-aarch64 module emits as on Pi 4). Switch
   # to NVMe-by-uuid once we move off SD.
@@ -187,6 +203,11 @@
     secrets.MonitoringTelegramLogChatId = {};
     secrets.PrintScanTelegramBotToken = {};
     secrets.MachineWifiPsk = {};
+    secrets.GhostHomeMqttSmokePassword = {
+      sopsFile = ./secrets/mqtt-smoke.json;
+      format = "binary";
+      restartUnits = [ "mosquitto.service" ];
+    };
 
     templates."wpa-secrets" = {
       # `psk_iot` is the wpa_supplicant-internal variable name
