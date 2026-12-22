@@ -68,7 +68,7 @@
         password = "!secret.yaml mqtt_password";
       };
       advanced = {
-        channel = 20;
+        channel = 25;
         pan_id = 52349;
         ext_pan_id = [ 54 148 225 73 166 4 120 213 ];
         network_key = "!secret.yaml network_key";
