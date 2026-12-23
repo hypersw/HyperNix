@@ -4,9 +4,18 @@ body.aligning { grid-template-rows:auto auto minmax(0,1fr); }
 .alignment-banner:not([hidden]) { display:flex; align-items:center; gap:.65rem; padding:.45rem 1rem; background:color-mix(in srgb,var(--paper) 85%,#729392); border-bottom:1px solid var(--line); }
 #alignment-error { flex:1; color:var(--ink); }
 body.aligning .reader-panel { background:color-mix(in srgb,var(--paper) 94%,#729392); }
-.cm-anchor-marker { display:inline-block; position:relative; width:0; height:0; }
-.cm-anchor-marker button { position:absolute; z-index:1; inset:auto auto:.5em -.43em; padding:0; border:0; width:.55em; height:.55em; border-radius:50%; background:var(--accent); opacity:.65; }
-.cm-anchor-marker button:is(:hover,:focus-visible) { opacity:1; }
+.reader-panel { position:relative; }
+.anchor-gutter { position:absolute; inset-block:0; width:1.5rem; pointer-events:none; z-index:1; }
+#left-anchor-gutter { right:.5rem; }
+#right-anchor-gutter { left:.25rem; }
+.anchor-marker { position:absolute; left:50%; transform:translate(-50%,-50%); pointer-events:auto; display:grid; place-items:center; width:1.25rem; height:1.25rem; border:0; padding:0; background:transparent; color:var(--accent); opacity:.72; }
+.anchor-marker::after { content:""; width:.42rem; height:.42rem; border-radius:50%; background:currentColor; }
+.anchor-marker:is(:hover,:focus-visible) { opacity:1; }
+.proposed-anchor { color:var(--ink); opacity:1; }
+.proposed-anchor::after { width:.65rem; height:.65rem; border:2px solid currentColor; background:var(--paper); }
+.proposed-anchor::before { content:""; position:absolute; width:1.2rem; height:1px; background:currentColor; opacity:.5; }
+#left-anchor-gutter .proposed-anchor::before { right:100%; }
+#right-anchor-gutter .proposed-anchor::before { left:100%; }
 
 html,body { width:100%; height:100%; overflow:hidden; }
 body { min-width:44rem; height:100dvh; margin:0; display:grid; grid-template-rows:auto minmax(0,1fr); background:var(--paper); color:var(--ink); font:14px/1.3 var(--sans); }

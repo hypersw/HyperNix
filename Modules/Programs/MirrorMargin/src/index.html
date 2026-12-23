@@ -29,7 +29,7 @@
       <button id="download-trace" title="Download scroll synchronization diagnostics">Download trace</button>
     </header>
     <section id="alignment-banner" class="alignment-banner" aria-label="Manual alignment" hidden>
-      <span>Scroll each pane independently until the matching passages are at the top.</span>
+      <span>Scroll each pane independently until the center markers point to matching passages.</span>
       <span id="alignment-error" role="status"></span>
       <button id="save-alignment" type="button">Save anchor</button>
       <button id="cancel-alignment" type="button">Cancel</button>
@@ -37,10 +37,12 @@
     <main class="readers">
       <section class="reader-panel" aria-label="Sample-language reader">
         <div id="left-reader" class="reader-host"></div>
+        <div id="left-anchor-gutter" class="anchor-gutter"></div>
       </section>
       <div class="divider" aria-hidden="true"></div>
       <section class="reader-panel" aria-label="Reference-language reader">
         <div id="right-reader" class="reader-host"></div>
+        <div id="right-anchor-gutter" class="anchor-gutter"></div>
       </section>
     </main>
     <div id="selection-action" class="selection-action" hidden>

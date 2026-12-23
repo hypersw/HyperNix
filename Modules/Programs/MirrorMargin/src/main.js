@@ -1,5 +1,5 @@
-import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { EditorState, RangeSetBuilder } from "@codemirror/state";
+import { Decoration, EditorView } from "@codemirror/view";
 import DOMPurify from "dompurify";
 import { unzipSync } from "fflate";
 import { marked } from "marked";
@@ -14,7 +14,7 @@ const maximumReaderFontSize = 26;
 let readerFontSize = 20;
 const panes = Object.fromEntries(paneIds.map((id) => [id, {
   id, view: null, model: null, anchor: 0, anchorDy: 0, measureRequest: 0, syncTimer: null, intermediateTimer: null, resizeObserver: null,
-  selectionTimer: null, anchorMarks: new Compartment(),
+  selectionTimer: null, proposedAnchor: null,
   suppressScrollUntil: 0, suppressionReason: null, lastScroll: null, recoveryPending: false, mouseProbe: null,
 }]));
 let automaticPoints = [];
@@ -22,6 +22,9 @@ let manualPoints = [];
 let aligning = false;
 let alignmentGeneration = 0;
 let anchorForRemoval = null;
+let markerFrame = 0;
+let alignmentLayoutChanging = false;
+let restoringSession = true;
 let syncInProgress = false;
 let activeSync = null;
 let nextSyncOperation = 0;
@@ -607,17 +610,17 @@ function makeView(id, model) {
       EditorView.lineWrapping,
       EditorView.decorations.of(decorationSet(model)),
       lookupHighlighter.extension,
-      pane.anchorMarks.of(EditorView.decorations.of(Decoration.none)),
+
       EditorView.updateListener.of((update) => {
         if (update.selectionSet) scheduleSelectionAction(id);
+        if (update.viewportChanged || update.geometryChanged) scheduleAnchorMarkers();
       }),
       EditorView.contentAttributes.of({ "aria-label": `${id === "left" ? "Sample" : "Reference"} text` }),
       theme,
     ],
   });
   pane.view = new EditorView({ state, parent: host });
-  pane.view.scrollDOM.addEventListener("click", showAnchorMenu);
-  pane.view.scrollDOM.addEventListener("contextmenu", showAnchorMenu);
+  scheduleAnchorMarkers();
   pane.view.scrollDOM.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return;
     traceMouseProbe(id, event);
@@ -659,6 +662,7 @@ function makeView(id, model) {
   pane.view.scrollDOM.addEventListener("scroll", () => {
     hideSelectionAction();
     closeAnchorMenu();
+    scheduleAnchorMarkers();
     trace("scroll-event", { pane: id, state: paneSnapshot(id) });
     if (restoringSession) return;
     observeScrollAnchor(id);
@@ -689,6 +693,7 @@ function makeView(id, model) {
       contentRect: entries[0] ? { width: rounded(entries[0].contentRect.width), height: rounded(entries[0].contentRect.height) } : null,
     });
     scheduleResizeRestore();
+    scheduleAnchorMarkers();
   });
   pane.resizeObserver.observe(host);
   $(`#${id}-title`).textContent = model.title;
@@ -782,7 +787,7 @@ function observeScrollAnchor(id) {
   // never become a source anchor: that is how an offset glitch gets amplified
   // into a repeated cross-pane synchronization loop.
   const projectedHitTest = !sample.materialized;
-  if ((projectedHitTest || (heightChanged && documentJumped)) && now >= pane.suppressScrollUntil && !pane.recoveryPending) {
+  if (!aligning && (projectedHitTest || (heightChanged && documentJumped)) && now >= pane.suppressScrollUntil && !pane.recoveryPending) {
     pane.recoveryPending = true;
     trace("viewport-discontinuity", {
       pane: id, retainedAnchor, observedAnchor: { position: sample.position, dy: sample.dy },
@@ -1086,7 +1091,7 @@ function scheduleSync(source, trigger, delay) {
 
 function scheduleResizeRestore() {
   cancelAnimationFrame(resizeFrame);
-  if (restoringSession || aligning) return;
+  if (restoringSession || aligning || alignmentLayoutChanging) return;
   traceBoth("resize-restore-scheduled");
   resizeFrame = requestAnimationFrame(() => {
     if (syncInProgress) {
@@ -1114,13 +1119,7 @@ function updateAlignmentStatus() {
   $("#add-alignment").disabled = !ready || restoringSession || aligning;
   $("#reset-alignment").disabled = !ready || aligning || manualPoints.length === 0;
   $("#reset-views").disabled = aligning;
-  for (const id of paneIds) {
-    const pane = panes[id];
-    if (!pane.view) continue;
-    const marks = manualPoints.filter((point) => point[id] >= 0 && point[id] <= pane.view.state.doc.length)
-      .map((point) => Decoration.widget({ widget: new AnchorMarker(point), side: -1 }).range(point[id]));
-    pane.view.dispatch({ effects: pane.anchorMarks.reconfigure(EditorView.decorations.of(Decoration.set(marks, true))) });
-  }
+  scheduleAnchorMarkers();
   const status = $("#alignment-status");
   if (ready && status) status.textContent = `${automaticPoints.length} automatic points · ${manualPoints.length} manual points`;
 }
@@ -1241,28 +1240,63 @@ window.addEventListener("keydown", (event) => {
   else if (aligning) setAlignmentMode(false);
   else if (!$("#lookup-card").hidden) closeLookupCard();
 });
-class AnchorMarker extends WidgetType {
-  constructor(point) {
-    super();
-    this.key = point.left + ":" + point.right;
-  }
-
-  eq(other) {
-    return this.key === other.key;
-  }
-
-  toDOM() {
-    const marker = document.createElement("span");
-    marker.className = "cm-anchor-marker";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.anchor = this.key;
-    button.title = "Alignment anchor";
-    button.setAttribute("aria-label", "Alignment anchor actions");
-    marker.append(button);
-    return marker;
-  }
+function scheduleAnchorMarkers() {
+  if (aligning) $("#save-alignment").disabled = true;
+  if (markerFrame) return;
+  markerFrame = requestAnimationFrame(() => {
+    markerFrame = 0;
+    for (const id of paneIds) {
+      const pane = panes[id];
+      const gutter = $(`#${id}-anchor-gutter`);
+      const view = pane.view;
+      const markers = [];
+      pane.proposedAnchor = null;
+      if (view) {
+        const bounds = view.scrollDOM.getBoundingClientRect();
+        // Both preview and saved marks use the same character geometry.
+        const positionInView = (position) => {
+          if (!Number.isInteger(position) || position < 0 || position > view.state.doc.length ||
+              !view.visibleRanges.some(({ from, to }) => position >= from && position <= to)) return null;
+          const coordinates = view.coordsAtPos(position, 1);
+          if (!coordinates) return null;
+          const y = (coordinates.top + coordinates.bottom) / 2 - bounds.top;
+          return y >= 0 && y <= bounds.height ? y : null;
+        };
+        for (const point of manualPoints) {
+          const y = positionInView(point[id]);
+          if (y === null) continue;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "anchor-marker";
+          button.style.top = y + "px";
+          button.dataset.anchor = point.left + ":" + point.right;
+          button.title = "Alignment anchor";
+          button.setAttribute("aria-label", "Alignment anchor actions");
+          markers.push(button);
+        }
+        if (aligning) {
+          const position = view.posAtCoords({
+            x: bounds.left + bounds.width / 2,
+            y: bounds.top + bounds.height / 2,
+          });
+          const y = positionInView(position);
+          if (y !== null) {
+            pane.proposedAnchor = position;
+            const preview = document.createElement("span");
+            preview.className = "anchor-marker proposed-anchor";
+            preview.style.top = y + "px";
+            preview.title = "Proposed alignment anchor";
+            markers.push(preview);
+          }
+        }
+      }
+      gutter.replaceChildren(...markers);
+    }
+    $("#save-alignment").disabled = !aligning || paneIds.some((id) => panes[id].proposedAnchor === null);
+  });
 }
+
+
 
 function closeAnchorMenu() {
   $("#anchor-menu").hidden = true;
@@ -1287,7 +1321,18 @@ function showAnchorMenu(event) {
 
 function setAlignmentMode(enabled) {
   aligning = enabled;
+  if (!enabled) {
+    for (const pane of Object.values(panes)) {
+      pane.suppressScrollUntil = Math.max(pane.suppressScrollUntil, performance.now() + 250);
+      pane.lastScroll = null;
+    }
+  }
   alignmentGeneration += 1;
+  const generation = alignmentGeneration;
+  alignmentLayoutChanging = true;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (generation === alignmentGeneration) alignmentLayoutChanging = false;
+  }));
   pendingSync = null;
   cancelAnimationFrame(resizeFrame);
   for (const pane of Object.values(panes)) {
@@ -1306,15 +1351,15 @@ function setAlignmentMode(enabled) {
 $("#add-alignment").addEventListener("click", () => setAlignmentMode(true));
 $("#cancel-alignment").addEventListener("click", () => setAlignmentMode(false));
 $("#save-alignment").addEventListener("click", () => {
-  const left = sampleViewportAnchor(panes.left.view);
-  const right = sampleViewportAnchor(panes.right.view);
+  const left = panes.left.proposedAnchor;
+  const right = panes.right.proposedAnchor;
   const error = $("#alignment-error");
   error.textContent = "";
-  if (!left?.materialized || !right?.materialized) {
+  if (left === null || right === null) {
     error.textContent = "The text is still settling. Try saving again.";
     return;
   }
-  const point = { left: left.position, right: right.position };
+  const point = { left, right };
   const existing = currentPoints();
   const overlaps = [...automaticPoints, ...manualPoints].some((anchor) =>
     Math.sign(point.left - anchor.left) * Math.sign(point.right - anchor.right) <= 0);
@@ -1353,6 +1398,9 @@ $("#reset-alignment").addEventListener("click", () => {
 });
 
 for (const id of paneIds) {
+  const gutter = $(`#${id}-anchor-gutter`);
+  gutter.addEventListener("click", showAnchorMenu);
+  gutter.addEventListener("contextmenu", showAnchorMenu);
   const host = $(`#${id}-reader`);
   host.textContent = id === "left" ? "Open the sample-language FB2." : "Open the reference-language FB2.";
 }
@@ -1365,4 +1413,3 @@ const lookupCountsReady = restoreLookupCounts().catch((error) => {
   trace("lookup-load-failed", { message: error.message });
   console.warn("Could not load lookup history", error);
 });
-let restoringSession = true;
