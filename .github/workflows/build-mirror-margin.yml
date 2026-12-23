@@ -31,6 +31,8 @@ jobs:
         run: |
           ZIP_PATH=$(nix build .#Modules-Programs-MirrorMargin.portableZip --no-link --print-out-paths)
           cp "$ZIP_PATH" mirror-margin-portable.zip
+          REVISION=$(git rev-parse HEAD)
+          unzip -p mirror-margin-portable.zip REVISION.txt | grep -Fx "Revision: $REVISION"
 
       - uses: actions/upload-artifact@v7
         with:
