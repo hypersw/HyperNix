@@ -45,7 +45,7 @@
         settings.allow_anonymous = false;
         users.ghosthome-smoke = {
           passwordFile = config.sops.secrets.GhostHomeMqttSmokePassword.path;
-          acl = [ "readwrite smoke/#" ];
+          acl = [ "readwrite #" ];
         };
         users.zigbee2mqtt = {
           passwordFile = "/var/lib/ghosthome-zigbee/mqtt-password";
