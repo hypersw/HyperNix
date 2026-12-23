@@ -1,5 +1,5 @@
-import { EditorState, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, EditorView } from "@codemirror/view";
+import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import DOMPurify from "dompurify";
 import { unzipSync } from "fflate";
 import { marked } from "marked";
@@ -14,11 +14,14 @@ const maximumReaderFontSize = 26;
 let readerFontSize = 20;
 const panes = Object.fromEntries(paneIds.map((id) => [id, {
   id, view: null, model: null, anchor: 0, anchorDy: 0, measureRequest: 0, syncTimer: null, intermediateTimer: null, resizeObserver: null,
-  selectionTimer: null,
+  selectionTimer: null, anchorMarks: new Compartment(),
   suppressScrollUntil: 0, suppressionReason: null, lastScroll: null, recoveryPending: false, mouseProbe: null,
 }]));
 let automaticPoints = [];
 let manualPoints = [];
+let aligning = false;
+let alignmentGeneration = 0;
+let anchorForRemoval = null;
 let syncInProgress = false;
 let activeSync = null;
 let nextSyncOperation = 0;
@@ -604,6 +607,7 @@ function makeView(id, model) {
       EditorView.lineWrapping,
       EditorView.decorations.of(decorationSet(model)),
       lookupHighlighter.extension,
+      pane.anchorMarks.of(EditorView.decorations.of(Decoration.none)),
       EditorView.updateListener.of((update) => {
         if (update.selectionSet) scheduleSelectionAction(id);
       }),
@@ -612,6 +616,8 @@ function makeView(id, model) {
     ],
   });
   pane.view = new EditorView({ state, parent: host });
+  pane.view.scrollDOM.addEventListener("click", showAnchorMenu);
+  pane.view.scrollDOM.addEventListener("contextmenu", showAnchorMenu);
   pane.view.scrollDOM.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return;
     traceMouseProbe(id, event);
@@ -652,7 +658,9 @@ function makeView(id, model) {
   }, { passive: false, capture: true });
   pane.view.scrollDOM.addEventListener("scroll", () => {
     hideSelectionAction();
+    closeAnchorMenu();
     trace("scroll-event", { pane: id, state: paneSnapshot(id) });
+    if (restoringSession) return;
     observeScrollAnchor(id);
     if (performance.now() < pane.suppressScrollUntil) {
       trace("scroll-event-suppressed", {
@@ -906,6 +914,7 @@ function placeAnchor(id, requestedAnchor, reason, done = () => {}) {
   const position = Math.max(0, Math.min(pane.model.text.length, requestedAnchor.position));
   const dy = Number.isFinite(requestedAnchor.dy) ? requestedAnchor.dy : 0;
   const view = pane.view;
+  const generation = alignmentGeneration;
   pane.anchor = position;
   pane.anchorDy = dy;
   pane.lastScroll = null;
@@ -913,11 +922,11 @@ function placeAnchor(id, requestedAnchor, reason, done = () => {}) {
   pane.suppressionReason = reason;
   updatePanePosition(id, position);
   let completed = false;
-  const finish = () => {
+  const finish = (settled = false) => {
     if (completed) return;
     completed = true;
     clearTimeout(timeout);
-    requestAnimationFrame(done);
+    requestAnimationFrame(() => done(settled));
   };
   const timeout = setTimeout(() => {
     trace("anchor-place-timeout", { pane: id, position, dy, reason });
@@ -928,7 +937,7 @@ function placeAnchor(id, requestedAnchor, reason, done = () => {}) {
     // Dispatch outside CodeMirror's measure write phase, then give its
     // virtualized viewport a frame to materialize before measuring again.
     requestAnimationFrame(() => {
-      if (pane.view !== view) return finish();
+      if (completed || aligning || generation !== alignmentGeneration || pane.view !== view) return finish();
       view.dispatch({ effects: EditorView.scrollIntoView(position, { y: "start", yMargin: 0 }) });
       setTimeout(() => place(attempt + 1), 48);
     });
@@ -942,7 +951,7 @@ function placeAnchor(id, requestedAnchor, reason, done = () => {}) {
         return character ? { characterTop: character.top, viewportTop: viewport.top } : null;
       },
       write(measurement) {
-        if (pane.view !== view) {
+        if (completed || aligning || generation !== alignmentGeneration || pane.view !== view) {
           trace("anchor-place-stale", { pane: id, position, dy, reason, attempt });
           finish();
           return;
@@ -981,7 +990,7 @@ function placeAnchor(id, requestedAnchor, reason, done = () => {}) {
               return;
             }
             trace("anchor-place-settled", { pane: id, position, dy, reason, actualDy: finalMeasurement?.actualDy ?? null });
-            finish();
+            finish(finalMeasurement !== null);
           },
         }));
       },
@@ -1037,6 +1046,7 @@ function releaseSync(operation, details) {
 }
 
 function scheduleSync(source, trigger, delay) {
+  if (restoringSession || aligning) return;
   if (!panes.left.model || !panes.right.model) {
     trace("sync-ignored", { source, trigger, reason: "book-not-ready" });
     return;
@@ -1052,6 +1062,7 @@ function scheduleSync(source, trigger, delay) {
   traceBoth("sync-debounced", { sequence, source, trigger, delay });
   pane.syncTimer = setTimeout(() => {
     pane.syncTimer = null;
+    if (aligning) return;
     if (syncInProgress) {
       pendingSync = { source, trigger, delay, requestedAt: rounded(performance.now() - traceStartedAt) };
       traceBoth("sync-cancelled", { sequence, source, reason: "sync-became-in-progress" });
@@ -1075,12 +1086,14 @@ function scheduleSync(source, trigger, delay) {
 
 function scheduleResizeRestore() {
   cancelAnimationFrame(resizeFrame);
+  if (restoringSession || aligning) return;
   traceBoth("resize-restore-scheduled");
   resizeFrame = requestAnimationFrame(() => {
     if (syncInProgress) {
       traceBoth("resize-restore-cancelled", { reason: "sync-in-progress" });
       return;
     }
+    if (aligning) return;
     const operation = beginSync("resize", "resize-restore");
     traceBoth("resize-restore-started");
     const ready = paneIds.filter((id) => panes[id].view && panes[id].model);
@@ -1098,8 +1111,16 @@ function scheduleResizeRestore() {
 
 function updateAlignmentStatus() {
   const ready = panes.left.model && panes.right.model;
-  $("#add-alignment").disabled = !ready;
-  $("#reset-alignment").disabled = !ready || manualPoints.length === 0;
+  $("#add-alignment").disabled = !ready || restoringSession || aligning;
+  $("#reset-alignment").disabled = !ready || aligning || manualPoints.length === 0;
+  $("#reset-views").disabled = aligning;
+  for (const id of paneIds) {
+    const pane = panes[id];
+    if (!pane.view) continue;
+    const marks = manualPoints.filter((point) => point[id] >= 0 && point[id] <= pane.view.state.doc.length)
+      .map((point) => Decoration.widget({ widget: new AnchorMarker(point), side: -1 }).range(point[id]));
+    pane.view.dispatch({ effects: pane.anchorMarks.reconfigure(EditorView.decorations.of(Decoration.set(marks, true))) });
+  }
   const status = $("#alignment-status");
   if (ready && status) status.textContent = `${automaticPoints.length} automatic points · ${manualPoints.length} manual points`;
 }
@@ -1115,7 +1136,10 @@ function openBookSource(id, bytes, name) {
 async function openBook(id, file) {
   try {
     await readingSessionReady;
-    openBookSource(id, new Uint8Array(await file.arrayBuffer()), file.name);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (aligning) setAlignmentMode(false);
+    closeAnchorMenu();
+    openBookSource(id, bytes, file.name);
     if (panes.left.model && panes.right.model) rebuildAutomaticPoints();
     await saveReadingSession(readingState(), { pane: id, book: { name: file.name, blob: file } });
   } catch (error) {
@@ -1152,17 +1176,23 @@ async function restoreSession() {
         panes[id].anchorDy = Number.isFinite(savedAnchor.dy) ? savedAnchor.dy : 0;
       }
     }
-    requestAnimationFrame(() => {
-      for (const id of paneIds) {
-        const pane = panes[id];
-        if (pane.model) placeAnchor(id, { position: pane.anchor, dy: pane.anchorDy }, `session-restore:${id}`);
-      }
-      traceBoth("session-restore-finished", { manualPointCount: manualPoints.length });
-    });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await Promise.all(paneIds.map(async (id) => {
+      const pane = panes[id];
+      if (!pane.model) return;
+      const anchor = { position: pane.anchor, dy: pane.anchorDy };
+      const restore = () => new Promise((resolve) => placeAnchor(id, anchor, `session-restore:${id}`, resolve));
+      if (!await restore()) await restore();
+      pane.suppressScrollUntil = Math.max(pane.suppressScrollUntil, performance.now() + 150);
+    }));
+    traceBoth("session-restore-finished", { manualPointCount: manualPoints.length });
   } catch (error) {
     trace("session-restore-failed", { message: error.message });
     console.warn("Could not restore local reading state", error);
     window.alert("Could not restore MirrorMargin’s local reading state: " + error.message);
+  } finally {
+    restoringSession = false;
+    updateAlignmentStatus();
   }
 }
 
@@ -1206,29 +1236,116 @@ $("#lookup-drag-handle").addEventListener("pointerup", (event) => {
 });
 $("#lookup-drag-handle").addEventListener("pointercancel", () => { lookupDrag = null; });
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !$("#lookup-card").hidden) closeLookupCard();
+  if (event.key !== "Escape") return;
+  if (anchorForRemoval) closeAnchorMenu();
+  else if (aligning) setAlignmentMode(false);
+  else if (!$("#lookup-card").hidden) closeLookupCard();
 });
-$("#add-alignment").addEventListener("click", () => {
-  if (syncInProgress) return;
-  const operation = beginSync("manual-point", "manual-alignment");
-  measureAnchor("left", "manual-point:left", (leftAnchor) => {
-    if (activeSync !== operation) return;
-    measureAnchor("right", "manual-point:right", (rightAnchor) => {
-      if (activeSync !== operation) return;
-      if (leftAnchor && rightAnchor) {
-        const point = { left: leftAnchor.position, right: rightAnchor.position };
-        manualPoints.push(point);
-        updateAlignmentStatus();
-        scheduleSave();
-        traceBoth("manual-point-added", { point, manualPointCount: manualPoints.length });
-      } else {
-        traceBoth("manual-point-failed");
-      }
-      releaseSync(operation, { reason: "manual-point" });
-    });
-  });
+class AnchorMarker extends WidgetType {
+  constructor(point) {
+    super();
+    this.key = point.left + ":" + point.right;
+  }
+
+  eq(other) {
+    return this.key === other.key;
+  }
+
+  toDOM() {
+    const marker = document.createElement("span");
+    marker.className = "cm-anchor-marker";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.anchor = this.key;
+    button.title = "Alignment anchor";
+    button.setAttribute("aria-label", "Alignment anchor actions");
+    marker.append(button);
+    return marker;
+  }
+}
+
+function closeAnchorMenu() {
+  $("#anchor-menu").hidden = true;
+  anchorForRemoval = null;
+}
+
+function showAnchorMenu(event) {
+  const marker = event.target.closest("[data-anchor]");
+  if (!marker) return;
+  const point = manualPoints.find(({ left, right }) => left + ":" + right === marker.dataset.anchor);
+  if (!point) return;
+  event.preventDefault();
+  event.stopPropagation();
+  anchorForRemoval = point;
+  const menu = $("#anchor-menu");
+  const rect = marker.getBoundingClientRect();
+  menu.hidden = false;
+  menu.style.left = Math.max(8, Math.min(rect.left, innerWidth - menu.offsetWidth - 8)) + "px";
+  menu.style.top = Math.max(8, Math.min(rect.bottom, innerHeight - menu.offsetHeight - 8)) + "px";
+  $("#remove-anchor").focus({ preventScroll: true });
+}
+
+function setAlignmentMode(enabled) {
+  aligning = enabled;
+  alignmentGeneration += 1;
+  pendingSync = null;
+  cancelAnimationFrame(resizeFrame);
+  for (const pane of Object.values(panes)) {
+    clearTimeout(pane.syncTimer);
+    clearTimeout(pane.intermediateTimer);
+    pane.syncTimer = pane.intermediateTimer = null;
+  }
+  if (enabled && activeSync) releaseSync(activeSync, { reason: "alignment-mode" });
+  document.body.classList.toggle("aligning", enabled);
+  $("#alignment-banner").hidden = !enabled;
+  $("#alignment-error").textContent = "";
+  updateAlignmentStatus();
+  (enabled ? $("#save-alignment") : $("#add-alignment")).focus({ preventScroll: true });
+}
+
+$("#add-alignment").addEventListener("click", () => setAlignmentMode(true));
+$("#cancel-alignment").addEventListener("click", () => setAlignmentMode(false));
+$("#save-alignment").addEventListener("click", () => {
+  const left = sampleViewportAnchor(panes.left.view);
+  const right = sampleViewportAnchor(panes.right.view);
+  const error = $("#alignment-error");
+  error.textContent = "";
+  if (!left?.materialized || !right?.materialized) {
+    error.textContent = "The text is still settling. Try saving again.";
+    return;
+  }
+  const point = { left: left.position, right: right.position };
+  const existing = currentPoints();
+  const overlaps = [...automaticPoints, ...manualPoints].some((anchor) =>
+    Math.sign(point.left - anchor.left) * Math.sign(point.right - anchor.right) <= 0);
+  if (overlaps) {
+    error.textContent = "This pair overlaps or crosses an existing anchor. Move one or both panes.";
+    return;
+  }
+
+  const before = existing.filter((anchor) => anchor.left < point.left).at(-1);
+  const after = existing.find((anchor) => anchor.left > point.left);
+  const shift = Math.abs(mapPosition("left", point.left) - point.right);
+  if (before && after && shift > Math.max(300, (after.right - before.right) * 0.2) &&
+      !window.confirm("This anchor shifts the current alignment substantially. Save it anyway?")) return;
+
+  manualPoints.push(point);
+  setAlignmentMode(false);
+  scheduleSave();
+  traceBoth("manual-point-added", { point, manualPointCount: manualPoints.length });
 });
+$("#remove-anchor").addEventListener("click", () => {
+  manualPoints = manualPoints.filter((point) => point !== anchorForRemoval);
+  closeAnchorMenu();
+  updateAlignmentStatus();
+  scheduleSave();
+});
+window.addEventListener("click", (event) => {
+  if (!event.target.closest("#anchor-menu, [data-anchor]")) closeAnchorMenu();
+});
+
 $("#reset-alignment").addEventListener("click", () => {
+  closeAnchorMenu();
   manualPoints = [];
   updateAlignmentStatus();
   scheduleSave();
@@ -1248,3 +1365,4 @@ const lookupCountsReady = restoreLookupCounts().catch((error) => {
   trace("lookup-load-failed", { message: error.message });
   console.warn("Could not load lookup history", error);
 });
+let restoringSession = true;

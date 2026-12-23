@@ -28,6 +28,12 @@
       <button id="reset-views" title="Rebuild both virtual viewports at their retained logical positions">Reset views</button>
       <button id="download-trace" title="Download scroll synchronization diagnostics">Download trace</button>
     </header>
+    <section id="alignment-banner" class="alignment-banner" aria-label="Manual alignment" hidden>
+      <span>Scroll each pane independently until the matching passages are at the top.</span>
+      <span id="alignment-error" role="status"></span>
+      <button id="save-alignment" type="button">Save anchor</button>
+      <button id="cancel-alignment" type="button">Cancel</button>
+    </section>
     <main class="readers">
       <section class="reader-panel" aria-label="Sample-language reader">
         <div id="left-reader" class="reader-host"></div>
@@ -39,6 +45,9 @@
     </main>
     <div id="selection-action" class="selection-action" hidden>
       <button id="explain-selection" type="button">Explain</button>
+    </div>
+    <div id="anchor-menu" class="selection-action" hidden>
+      <button id="remove-anchor" type="button">Remove alignment anchor</button>
     </div>
     <aside id="lookup-card" class="lookup-card" hidden aria-live="polite">
       <div id="lookup-drag-handle" class="lookup-titlebar" title="Drag to move this explanation">
