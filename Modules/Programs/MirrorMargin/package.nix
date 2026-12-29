@@ -1,7 +1,7 @@
 # Mirror Margin is intentionally a static browser application.  The package
 # builds the bundled assets, then exposes a small loopback-only launcher so it
 # can be opened with `nix run` without adding a web service to the project.
-{ pkgs }:
+{ pkgs, sourceRevision ? null }:
 
 let
   lib = pkgs.lib;
@@ -44,9 +44,18 @@ Set NO_BROWSER=1 to print the URL only. The bridge uses the local user's Codex
 login and sends only explicitly selected text.
 EOF
   '';
+  revisionFile = pkgs.writeText "REVISION.txt" (
+    if sourceRevision == null then
+      "Source revision unavailable for this build.\n"
+    else ''
+      Revision: ${sourceRevision}
+      Source: https://github.com/hypersw/HyperNix/tree/${sourceRevision}/Modules/Programs/MirrorMargin
+    ''
+  );
   portableZip = pkgs.runCommand "mirror-margin-portable.zip" { nativeBuildInputs = [ pkgs.zip ]; } ''
     mkdir distribution
     cp -r ${portable}/. distribution/
+    cp ${revisionFile} distribution/REVISION.txt
     (cd distribution && zip -qr "$out" .)
   '';
 in
