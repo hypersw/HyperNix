@@ -52,6 +52,21 @@
           acl = [ "readwrite zigbee2mqtt/#" ];
         };
       }
+      {
+        # Certificate-authenticated clients connect through SSH forwarding.
+        address = "127.0.0.1";
+        port = 8883;
+        omitPasswordAuth = true;
+        acl = [ "user home-tpm" "topic readwrite #" ];
+        settings = {
+          allow_anonymous = false;
+          cafile = "/var/lib/ghosthome-mqtt-tpm/ca.crt";
+          certfile = "/var/lib/ghosthome-mqtt-tpm/server.crt";
+          keyfile = "/var/lib/ghosthome-mqtt-tpm/server.key";
+          require_certificate = true;
+          use_identity_as_username = true;
+        };
+      }
     ];
   };
 
