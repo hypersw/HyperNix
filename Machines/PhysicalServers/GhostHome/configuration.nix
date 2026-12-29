@@ -33,6 +33,7 @@
   ];
 
   networking.hostName = "GhostHome";
+  networking.firewall.allowedTCPPorts = [ 8883 ];
   system.stateVersion = "25.05";
 
   services.mosquitto = {
@@ -53,16 +54,15 @@
         };
       }
       {
-        # Certificate-authenticated clients connect through SSH forwarding.
-        address = "127.0.0.1";
+        # Mutual TLS on all interfaces.
         port = 8883;
         omitPasswordAuth = true;
         acl = [ "user home-tpm" "topic readwrite #" ];
         settings = {
           allow_anonymous = false;
           cafile = "/var/lib/ghosthome-mqtt-tpm/ca.crt";
-          certfile = "/var/lib/ghosthome-mqtt-tpm/server.crt";
-          keyfile = "/var/lib/ghosthome-mqtt-tpm/server.key";
+          certfile = "/var/lib/ghosthome-mqtt-tpm/lan-server.crt";
+          keyfile = "/var/lib/ghosthome-mqtt-tpm/lan-server.key";
           require_certificate = true;
           use_identity_as_username = true;
         };
